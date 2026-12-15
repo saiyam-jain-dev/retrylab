@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { computeBackoffDelayMs } from '../backoff';
+import { CircuitBreaker } from '../breaker';
+import { comparePolicies } from '../comparator';
+import { PRESET_POLICIES, PRESET_SCENARIOS } from '../presets';
+import { createPrng } from '../prng';
+import { runSimulation } from '../simulator';
+import { AdaptiveThrottler } from '../throttler';
+
+describe('backoff formulas', () => {
+  it('bounds full, equal, and decorrelated jitter within maxDelayMs', () => {
+    const rand = createPrng(99);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const full = computeBackoffDelayMs('full_jitter', attempt, 100, 1500, 100, rand);
+      const equal = computeBackoffDelayMs('equal_jitter', attempt, 100, 1500, 100, rand);
+      const decorr = computeBackoffDelayMs('decorrelated_jitter', attempt, 100, 1500, 300, rand);
+      expect(full).toBeGreaterThanOrEqual(0);
+      expect(full).toBeLessThanOrEqual(1500);
+      expect(equal).toBeGreaterThanOrEqual(50);
+      expect(equal).toBeLessThanOrEqual(1500);
+      expect(decorr).toBeGreaterThanOrEqual(100);
+      expect(decorr).toBeLessThanOrEqual(1500);
+    }
+  });
+});
+
+describe('CircuitBreaker statechart', () => {
+  it('opens after threshold failures, gates half-open probes, and closes on probe success', () => {
+    const breaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 3,
+      cooldownMs: 1000,
+      halfOpenMaxProbes: 2,
+    });
+
+    expect(breaker.getState(0)).toBe('CLOSED');
+    breaker.recordFailure(100);
+    breaker.recordFailure(200);
+    expect(breaker.getState(200)).toBe('CLOSED');
+    breaker.recordFailure(300);
+    expect(breaker.getState(300)).toBe('OPEN');
+    expect(breaker.tryAcquire(500)).toBe(false);
+
+    // Cooldown elapses -> HALF_OPEN allows at most 2 concurrent probes
+    expect(breaker.getState(1300)).toBe('HALF_OPEN');
+    expect(breaker.tryAcquire(1300)).toBe(true);
+    expect(breaker.tryAcquire(1300)).toBe(true);
+    expect(breaker.tryAcquire(1300)).toBe(false);
+
+    breaker.recordSuccess(1400);
+    breaker.recordSuccess(1450);
+    expect(breaker.getState(1450)).toBe('CLOSED');
+  });
+
+  it('re-opens immediately if a half-open probe fails', () => {
+    const breaker = new CircuitBreaker({
+      enabled: true,
+      failureThreshold: 2,
+      cooldownMs: 500,
+      halfOpenMaxProbes: 2,
+    });
+
+    breaker.recordFailure(100);
+    breaker.recordFailure(200);
+    expect(breaker.getState(700)).toBe('HALF_OPEN');
+    expect(breaker.tryAcquire(700)).toBe(true);
+    breaker.recordFailure(750);
+    expect(breaker.getState(750)).toBe('OPEN');
+  });
+});
+
+describe('AdaptiveThrottler', () => {
+  it('increases rejection probability when failures outpace accepts beyond K', () => {
+    const throttler = new AdaptiveThrottler({ enabled: true, k: 2.0, maxRetryRatio: 0.2 });
+    for (let i = 0; i < 20; i++) {
+      throttler.recordOutcome(i * 50, i < 4);
+    }
+    const prob = throttler.getRejectionProbability(1000);
+    expect(prob).toBeGreaterThan(0.4);
+    expect(prob).toBeLessThanOrEqual(0.95);
+  });
+});
+
+describe('runSimulation & comparePolicies', () => {
+  it('replays identical results for the same deterministic seed', () => {
+    const scenario = PRESET_SCENARIOS[0];
+    const policy = PRESET_POLICIES[2];
+    const a = runSimulation(scenario, policy);
+    const b = runSimulation(scenario, policy);
+    expect(a.summary).toEqual(b.summary);
+    expect(a.ticks.length).toBe(b.ticks.length);
+  });
+
+  it('reduces retry amplification and peak queue depth with adaptive budget vs naive exponential', () => {
+    const scenario = PRESET_SCENARIOS[0];
+    const results = comparePolicies(scenario, PRESET_POLICIES);
+    const naive = results.find((r) => r.policy.id === 'naive-exp')!;
+    const adaptive = results.find((r) => r.policy.id === 'adaptive-budget')!;
+
+    expect(naive.summary.retryAmplification).toBeGreaterThan(adaptive.summary.retryAmplification);
+    expect(adaptive.summary.peakQueueDepth).toBeLessThanOrEqual(naive.summary.peakQueueDepth);
+  });
+});
