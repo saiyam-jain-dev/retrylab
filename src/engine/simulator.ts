@@ -49,10 +49,8 @@ export function runSimulation(
 
   const tickMs = Math.max(20, scenario.tickMs);
   const totalTicks = Math.max(1, Math.floor(scenario.durationMs / tickMs));
-  const arrivalsPerTick = (scenario.rps * tickMs) / 1000;
 
   let nextRequestId = 1;
-  let arrivalCarry = 0;
   const queue: QueuedAttempt[] = [];
   const retryWheel: ScheduledRetry[] = [];
   const ticks: TickTelemetry[] = [];
@@ -98,10 +96,9 @@ export function runSimulation(
     const nowMs = i * tickMs;
     const inOutage = nowMs >= scenario.outageStartMs && nowMs < scenario.outageEndMs;
 
-    arrivalCarry += arrivalsPerTick;
-    const freshArrivals = Math.floor(arrivalCarry);
-    arrivalCarry -= freshArrivals;
-    totalFreshRequests += freshArrivals;
+    const arrivalsToDate = Math.floor(((nowMs + tickMs) * scenario.rps) / 1000);
+    const freshArrivals = arrivalsToDate - totalFreshRequests;
+    totalFreshRequests = arrivalsToDate;
 
     let rejectedByBreaker = 0;
     let rejectedByThrottle = 0;
@@ -189,22 +186,15 @@ export function runSimulation(
       tickLatencies.push(totalLatency);
       allLatencies.push(totalLatency);
 
-      if (totalLatency > policy.timeoutMs) {
-        timedOut += 1;
-        failed += 1;
-        breaker.recordFailure(nowMs);
-        throttler.recordOutcome(nowMs, false);
-        const queuedNext = scheduleRetry(nowMs, item.requestId, item.attempt + 1, item.prevDelayMs);
-        if (!queuedNext) failedRequests += 1;
-        continue;
-      }
-
+      const timeout = totalLatency > policy.timeoutMs;
       const failProb = inOutage ? scenario.outageErrorRate : 0.01;
-      if (rand() < failProb) {
+      if (timeout || rand() < failProb) {
+        if (timeout) timedOut += 1;
         failed += 1;
         breaker.recordFailure(nowMs);
         throttler.recordOutcome(nowMs, false);
-        const queuedNext = scheduleRetry(nowMs, item.requestId, item.attempt + 1, item.prevDelayMs);
+        const failedAtMs = item.enqueuedAtMs + Math.min(totalLatency, policy.timeoutMs);
+        const queuedNext = scheduleRetry(failedAtMs, item.requestId, item.attempt + 1, item.prevDelayMs);
         if (!queuedNext) failedRequests += 1;
         continue;
       }

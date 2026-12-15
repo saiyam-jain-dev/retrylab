@@ -26,13 +26,12 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  const activeResult = useMemo(() => runSimulation(scenario, policy), [scenario, policy]);
-
-  const comparisonRows = useMemo(() => {
-    const basePresets = PRESET_POLICIES.map((p) => (p.id === policy.id ? policy : p));
-    const hasCustom = !basePresets.some((p) => p.id === policy.id);
-    return comparePolicies(scenario, hasCustom ? [...basePresets, policy] : basePresets);
-  }, [scenario, policy]);
+  const presets = useMemo(() => comparePolicies(scenario), [scenario]);
+  const activeResult = useMemo(
+    () => presets.find(row => row.policy.id === policy.id) ?? runSimulation(scenario, policy),
+    [presets, scenario, policy]
+  );
+  const comparisonRows = policy.id === 'custom' ? [...presets, activeResult] : presets;
 
   const naiveBaseline = comparisonRows.find((r) => r.policy.id === 'naive-exp')?.summary;
   const safeCursor = Math.min(activeResult.ticks.length - 1, Math.max(0, cursorIndex));
@@ -55,7 +54,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.defaultPrevented || (e.code === 'Space' && tag === 'BUTTON') || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.code === 'Space') {
         e.preventDefault();
         setPlaying((p) => {
@@ -185,6 +184,7 @@ export function App() {
                 min={0}
                 max={5}
                 step={1}
+                aria-label="Max retries"
                 value={policy.maxRetries}
                 onChange={(e) =>
                   setPolicy((p) => ({
@@ -206,7 +206,8 @@ export function App() {
                 type="range"
                 min={120}
                 max={1000}
-                step={20}
+                step={10}
+                aria-label="Client timeout"
                 value={policy.timeoutMs}
                 onChange={(e) =>
                   setPolicy((p) => ({
@@ -230,8 +231,9 @@ export function App() {
               <input
                 type="range"
                 min={0}
-                max={2}
+                max={10}
                 step={0.05}
+                aria-label="Retry token budget"
                 value={policy.retryBudgetRatio}
                 onChange={(e) =>
                   setPolicy((p) => ({
@@ -289,6 +291,7 @@ export function App() {
                 min={100}
                 max={800}
                 step={20}
+                aria-label="Load rate"
                 value={scenario.rps}
                 onChange={(e) => setScenario((s) => ({ ...s, rps: Number(e.target.value) }))}
               />
@@ -301,6 +304,7 @@ export function App() {
               </div>
               <input
                 type="number"
+                aria-label="Deterministic seed"
                 value={scenario.seed}
                 onChange={(e) => setScenario((s) => ({ ...s, seed: Number(e.target.value) || 1 }))}
               />
@@ -313,8 +317,8 @@ export function App() {
             <div className="kpi-card">
               <div className="kpi-label">Goodput</div>
               <div className="kpi-value">{activeResult.summary.goodputPct.toFixed(1)}%</div>
-              <div className={`kpi-delta ${goodputDelta >= 0 ? 'ok' : ''}`}>
-                {goodputDelta >= 0 ? '+' : ''}{goodputDelta.toFixed(1)}% vs naive exp
+              <div className={`kpi-delta ${goodputDelta >= 0 ? 'ok' : 'bad'}`}>
+                {goodputDelta >= 0 ? '+' : ''}{goodputDelta.toFixed(1)} pp vs naive exp
               </div>
             </div>
             <div className="kpi-card">

@@ -70,6 +70,15 @@ describe('CircuitBreaker statechart', () => {
 });
 
 describe('AdaptiveThrottler', () => {
+  it('expires successes only after the rolling window boundary', () => {
+    const throttler = new AdaptiveThrottler({ enabled: true, k: 2, maxRetryRatio: 0.2, windowMs: 100 });
+    for (let i = 0; i < 10; i++) throttler.recordOutcome(0, true);
+    for (let i = 0; i < 10; i++) throttler.recordOutcome(50, false);
+    expect(throttler.getRejectionProbability(100)).toBe(0);
+    expect(throttler.getRejectionProbability(101)).toBeCloseTo(10 / 11);
+    expect(throttler.getRejectionProbability(151)).toBe(0);
+  });
+
   it('increases rejection probability when failures outpace accepts beyond K', () => {
     const throttler = new AdaptiveThrottler({ enabled: true, k: 2.0, maxRetryRatio: 0.2 });
     for (let i = 0; i < 20; i++) {
@@ -82,6 +91,33 @@ describe('AdaptiveThrottler', () => {
 });
 
 describe('runSimulation & comparePolicies', () => {
+  it('waits for the timeout and backoff before retrying a slow request', () => {
+    const scenario = {
+      ...PRESET_SCENARIOS[0], durationMs: 700, rps: 10, baseServiceLatencyMs: 500,
+    };
+    const result = runSimulation(scenario, PRESET_POLICIES[1]);
+    expect(result.ticks[0].timedOut).toBe(1);
+    // 350 ms timeout plus 200 ms backoff rounds up to the 600 ms tick.
+    expect(result.ticks.map(t => t.scheduledRetries)).toEqual([0, 0, 0, 0, 0, 0, 1]);
+  });
+
+  it('starts backoff when the service returns an error', () => {
+    const scenario = {
+      ...PRESET_SCENARIOS[0], durationMs: 400, rps: 10, outageStartMs: 0,
+      outageErrorRate: 1, outageLatencyMultiplier: 1,
+    };
+    const result = runSimulation(scenario, PRESET_POLICIES[1]);
+    expect(result.ticks[0].timedOut).toBe(0);
+    expect(result.ticks.map(t => t.scheduledRetries)).toEqual([0, 0, 0, 1]);
+  });
+
+  it('delivers one request per second at ten ticks per second', () => {
+    const scenario = { ...PRESET_SCENARIOS[0], durationMs: 2000, rps: 1 };
+    const result = runSimulation(scenario, PRESET_POLICIES[0]);
+    expect(result.summary.totalFreshRequests).toBe(2);
+    expect(result.ticks.filter(t => t.freshArrivals).map(t => t.timeMs)).toEqual([900, 1900]);
+  });
+
   it('replays identical results for the same deterministic seed', () => {
     const scenario = PRESET_SCENARIOS[0];
     const policy = PRESET_POLICIES[2];

@@ -8,6 +8,7 @@ export class AdaptiveThrottler {
   private readonly maxRetryRatio: number;
   private readonly windowMs: number;
   private readonly events: Array<{ timeMs: number; accepted: boolean }> = [];
+  private accepts = 0;
   private retryTokens = 10;
   private readonly maxTokens = 100;
 
@@ -21,7 +22,7 @@ export class AdaptiveThrottler {
   private prune(nowMs: number): void {
     const cutoff = nowMs - this.windowMs;
     while (this.events.length > 0 && this.events[0].timeMs < cutoff) {
-      this.events.shift();
+      if (this.events.shift()?.accepted) this.accepts -= 1;
     }
   }
 
@@ -34,11 +35,7 @@ export class AdaptiveThrottler {
     if (requests < 10) {
       return 0;
     }
-    let accepts = 0;
-    for (const ev of this.events) {
-      if (ev.accepted) accepts += 1;
-    }
-    const prob = (requests - this.k * accepts) / (requests + 1);
+    const prob = (requests - this.k * this.accepts) / (requests + 1);
     return Math.max(0, Math.min(0.95, prob));
   }
 
@@ -62,7 +59,11 @@ export class AdaptiveThrottler {
   }
 
   recordOutcome(nowMs: number, accepted: boolean): void {
-    this.events.push({ timeMs: nowMs, accepted });
+    if (this.enabled) {
+      this.prune(nowMs);
+      this.events.push({ timeMs: nowMs, accepted });
+      if (accepted) this.accepts += 1;
+    }
     if (accepted) {
       this.retryTokens = Math.min(this.maxTokens, this.retryTokens + this.maxRetryRatio);
     }

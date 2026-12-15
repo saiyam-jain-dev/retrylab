@@ -1,45 +1,36 @@
 # RetryLab
 
-RetryLab is a browser-based simulator for retry storms, backoff jitter, circuit breakers, and client-side adaptive throttling. I built it for the **Silicon Valley Buildathon** so developers can test how client retry policies behave during a downstream brownout before pushing config changes to production.
+Compare four retry policies during a simulated Postgres slowdown. RetryLab runs in your browser and exports each run as JSON.
 
-By Saiyam Jain ([`saiyam-jain-dev`](https://github.com/saiyam-jain-dev)).
+Built by [Saiyam Jain](https://github.com/saiyam-jain-dev) for the Silicon Valley Buildathon.
 
-## Why RetryLab
+## Run locally
 
-Most retry helpers look harmless in unit tests (`maxRetries: 3`, exponential delay) until a database slows down in production. Synchronized callers amplify load (`2x` to `4x` normal traffic), fill bounded worker queues, and keep the downstream service pinned even after the initial outage ends.
-
-RetryLab runs a deterministic discrete-event simulation (`Client -> Circuit Breaker -> Bounded Queue -> Downstream Postgres`) in TypeScript so you can scrub millisecond-by-millisecond through an outage, compare four policies against the exact same traffic seed, and export JSON traces.
-
-## What Is Implemented
-
-The simulation engine in `src/engine/` is separate from React so every formula runs identically in Vitest and the browser:
-
-- Six backoff formulas (`none`, `fixed`, `exponential`, `full_jitter`, `equal_jitter`, `decorrelated_jitter`) powered by a seedable 32-bit Mulberry32 PRNG.
-- A three-state circuit breaker (`CLOSED`, `OPEN`, `HALF_OPEN`) with failure threshold counting, cooldown windows, and bounded concurrent half-open probes.
-- Google SRE adaptive client-side throttling combined with a retry token-bucket budget to cap retry amplification.
-- Side-by-side policy comparison across goodput percentage, retry amplification ratio, peak queue depth, p95 latency, and recovery time after the outage clears.
-- Timeline scrubbing, animated trace playback, dark/light themes, and JSON report export.
-
-See [docs/SDLC_DESIGN.md](docs/SDLC_DESIGN.md) for the architecture and [docs/ITERATION_LOG.md](docs/ITERATION_LOG.md) for how testing shaped the simulator.
-
-## Run Locally
-
-Requires Node.js 20 or newer.
+Use Node.js 22.12 or newer.
 
 ```bash
 git clone https://github.com/saiyam-jain-dev/retrylab.git
 cd retrylab
-npm install
-npm test
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. To verify types and produce the static `dist/` bundle:
+Open [RetryLab](http://localhost:5173). Run `npm test` for the engine tests and `npm run build` to check types and build the site in `dist/`.
 
-```bash
-npm run typecheck
-npm run build
-```
+## Try a six-second outage
+
+1. Keep the default scenario and seed 42. Select **Naive Exponential Retries** in the comparison table.
+2. Click **Play trace**. At 4 seconds the database slows down. Watch the queue and retry count until the outage ends at 10 seconds.
+3. Select **Full Jitter + Circuit Breaker**. Compare the peak queue and the share of requests that succeeded.
+
+| Policy | Peak queue | Goodput | p95 latency |
+| --- | ---: | ---: | ---: |
+| Naive Exponential Retries | 120 | 79.4% | 588 ms |
+| Full Jitter + Circuit Breaker | 43 | 69.6% | 74 ms |
+
+With jitter and the breaker, peak queue depth fell by 77 requests and goodput fell by 9.8 percentage points. The dashboard uses pp for percentage points. The latency figure only covers attempts that reached the service. A fast rejection never enters that sample.
+
+Change the timeout or retry budget to add a custom row. **Export JSON** saves the selected policy, scenario, summary and trace. The [simulation notes](docs/SDLC_DESIGN.md) explain how to read the metrics.
 
 ## License
 
