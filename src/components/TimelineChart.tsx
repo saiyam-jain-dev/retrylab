@@ -17,12 +17,12 @@ export function TimelineChart({
   queueCapacity,
   onSelectTick,
 }: Props) {
-  const width = 760;
-  const height = 240;
-  const padL = 42;
-  const padR = 14;
-  const padT = 14;
-  const padB = 26;
+  const width = 820;
+  const height = 290;
+  const padL = 44;
+  const padR = 16;
+  const padT = 16;
+  const padB = 28;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
@@ -55,6 +55,7 @@ export function TimelineChart({
   const outageX1 = xAtMs(outageStartMs);
   const outageX2 = xAtMs(outageEndMs);
   const cursorX = xAt(Math.min(ticks.length - 1, Math.max(0, cursorIndex)));
+  const gridSteps = [0.25, 0.5, 0.75];
 
   return (
     <svg
@@ -67,43 +68,63 @@ export function TimelineChart({
         onSelectTick(Math.round(ratio * (ticks.length - 1)));
       }}
       role="img"
-      aria-label="Request throughput, retry storms, and queue depth timeline"
+      aria-label="Request throughput, scheduled retries, queue depth, and fast rejections over time"
     >
+      {gridSteps.map((step) => {
+        const y = padT + plotH * (1 - step);
+        return (
+          <g key={step}>
+            <line
+              x1={padL}
+              y1={y}
+              x2={width - padR}
+              y2={y}
+              stroke="currentColor"
+              strokeOpacity="0.06"
+              strokeDasharray="3 3"
+            />
+            <text x={padL - 8} y={y + 3} textAnchor="end" fontSize="10" fill="var(--text-muted)" fontFamily="var(--mono)">
+              {Math.round(maxLoad * step)}
+            </text>
+          </g>
+        );
+      })}
+
       <rect
         x={outageX1}
         y={padT}
         width={Math.max(0, outageX2 - outageX1)}
         height={plotH}
-        fill="rgba(239, 68, 68, 0.12)"
+        fill="rgba(229, 72, 77, 0.08)"
       />
-      <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} stroke="#2e3b4e" />
-      <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#2e3b4e" />
+      <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} stroke="currentColor" strokeOpacity="0.12" />
+      <line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="currentColor" strokeOpacity="0.12" />
 
-      <text x={padL - 6} y={padT + 10} textAnchor="end" fontSize="10" fill="#8b9bb0">
+      <text x={padL - 8} y={padT + 8} textAnchor="end" fontSize="10" fill="var(--text-muted)" fontFamily="var(--mono)">
         {maxLoad}
       </text>
-      <text x={padL - 6} y={padT + plotH} textAnchor="end" fontSize="10" fill="#8b9bb0">
+      <text x={padL - 8} y={padT + plotH} textAnchor="end" fontSize="10" fill="var(--text-muted)" fontFamily="var(--mono)">
         0
       </text>
-      <text x={outageX1 + 4} y={padT + 12} fontSize="10" fill="#ef4444">
-        outage
+      <text x={outageX1 + 6} y={padT + 14} fontSize="10" fill="var(--bad)" fontFamily="var(--mono)">
+        Downstream brownout
       </text>
 
-      <path d={buildPath((t) => t.succeeded, yLoad)} fill="none" stroke="#22c55e" strokeWidth="2" />
-      <path d={buildPath((t) => t.scheduledRetries, yLoad)} fill="none" stroke="#f59e0b" strokeWidth="2" />
-      <path d={buildPath((t) => t.queueDepth, yQueue)} fill="none" stroke="#3b82f6" strokeWidth="1.8" strokeDasharray="4 3" />
+      <path d={buildPath((t) => t.succeeded, yLoad)} fill="none" stroke="var(--ok)" strokeWidth="2" />
+      <path d={buildPath((t) => t.scheduledRetries, yLoad)} fill="none" stroke="var(--warn)" strokeWidth="1.8" />
+      <path d={buildPath((t) => t.queueDepth, yQueue)} fill="none" stroke="var(--accent)" strokeWidth="1.8" strokeDasharray="4 3" />
       <path
         d={buildPath((t) => t.rejectedByBreaker + t.rejectedByThrottle, yLoad)}
         fill="none"
-        stroke="#ef4444"
+        stroke="var(--bad)"
         strokeWidth="1.6"
       />
 
-      <line x1={cursorX} y1={padT} x2={cursorX} y2={padT + plotH} stroke="#e6edf3" strokeWidth="1.2" />
-      <text x={padL} y={height - 6} fontSize="10" fill="#8b9bb0">
-        0s
+      <line x1={cursorX} y1={padT} x2={cursorX} y2={padT + plotH} stroke="var(--text)" strokeOpacity="0.65" strokeWidth="1.2" />
+      <text x={padL} y={height - 6} fontSize="10" fill="var(--text-muted)" fontFamily="var(--mono)">
+        0.0s
       </text>
-      <text x={width - padR} y={height - 6} textAnchor="end" fontSize="10" fill="#8b9bb0">
+      <text x={width - padR} y={height - 6} textAnchor="end" fontSize="10" fill="var(--text-muted)" fontFamily="var(--mono)">
         {(totalMs / 1000).toFixed(1)}s
       </text>
     </svg>
